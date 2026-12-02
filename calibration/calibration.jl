@@ -1,21 +1,23 @@
-using Infiltrator
 using Configurations
 using TOML
 using CSV
 using Random
 using Dates
 using DataFrames
+using DimensionalData
 using Glob
 using StaticArrays
 using OrderedCollections
 using BlackBoxOptim
-using Plots
+using JLD2
+using Plots # TODO: use CairoMakie instead
 default(legend=false)
 gr() # remove to plot interactively
 ENV["GKSwstype"] = "100" # remove to plot interactively
 include(joinpath(dirname(@__DIR__), "DDDFunctions", "DDDAllTerrain22012024.jl"))
 
 @option struct SettingsCalibration
+    name::String
     root_output::String
     path_catchments_list::String
     path_parameter_ranges::String
@@ -26,15 +28,24 @@ include(joinpath(dirname(@__DIR__), "DDDFunctions", "DDDAllTerrain22012024.jl"))
     periods::Dict{String,String}
 end
 
-mutable struct ParameterSet
-    names::Vector{String}
+@kwdef mutable struct ParameterSet
     values::Vector{Float64}
-    positions_hyd::Vector{UInt8}
-    function ParameterSet(path_in::String)
-        raw = CSV.read(path_in, DataFrame, header=["Name", "val"], delim=';')
-        positions_hyd::Vector{UInt8} = [20, 21, 22, 18, 19, 33, 34, 35, 36, 37]
-        new(raw[:,"Name"], raw[:,"val"], positions_hyd)
-    end
+    const names::Vector{String} = ["ObjectID", "ID", "2.11", "2.11", "a00", "a01", "a02", "a03", "a04", "a05", "a06",
+                                   "a07", "a08", "a09", "a10", "lat", "lon", "pkorr", "skorr", "u", "pro", "TX", "a0P",
+                                   "aoIP", "dP", "dIP", "Timeresinsec", "MAD", "area", "NoL", "R", "GshInt", "GscInt",
+                                   "OFVP", "OFVIP", "Lv", "Rv", "Pfrac", "IPfrac", "Bogfrac", "Elakefrac", "Glacfrac",
+                                   "maxP", "maxIP", "maxBog", "maxGl", "maxRN", "midP", "midIP", "midBog", "midGl",
+                                   "midRN", "stdGl", "stdRN", "Pz", "IPz", "zBog", "g1", "g2", "g3", "g4", "g5", "g6",
+                                   "g7", "g8", "g9", "g10", "meandailyP", "meandailyT", "Alpinefrac", "Persons",
+                                   "ICapP", "ICapIP", "PCritflux", "IPCritflux"]
+    const positions_hyd::Vector{UInt8} = [20, 21, 22, 18, 19, 33, 34, 35, 36, 37]
+end
+
+function ParameterSet(path_in::String)
+    dummy = ParameterSet(values=Float64[])
+    raw = CSV.read(path_in, DataFrame, header=["Name", "val"], delim=';')
+    @assert nrow(raw) == length(dummy.names)
+    return ParameterSet(values=raw[:, "val"])
 end
 
 function getValue(parameters::ParameterSet, name::String)
@@ -55,6 +66,10 @@ end
 
 function toCSV(parameters::ParameterSet, path::String)
    CSV.write(path, zip(parameters.names, parameters.values), delim=';', writeheader=false)
+end
+
+function pathCalibratedParameters(settings::SettingsCalibration, id::String)
+    joinpath(dirCatchment(id, settings), "calibrated", "parameters.csv")
 end
 
 function pathsPTQ(id::String, settings::SettingsCalibration)
@@ -242,4 +257,71 @@ function inputSingleCatchmentRun(path_toml::String, id::String, period::String)
     # Return input required for running DDD
     return (timesteps, precipitation, temperature, discharge, 1, getHydrologicParameters(parameters),
             parameters.values, path_out_series, path_out_r2, 0, 0, 0, settings.spinup, true)
+end
+
+function loadCalibratedParameters(settings::SettingsCalibration, )
+    dir = joinpath(dirCatchment(id, settings), "calibrated")
+    parameters[catchment=At(id)] .= getHydrologicParameters(ParameterSet(joinpath(dir, "parameters.csv")))
+end
+
+function pathCachedDischarge(settings::SettingsCalibration, period)
+    joinpath(settings.root_output, "discharge_$(period).jld2")
+end
+
+function cacheDischarge(settings::SettingsCalibration, period)
+    # Catchments
+    catchments = readCatchmentList(settings.path_catchments_list)
+    # Number of time steps to skip (spinup)
+    parameters = ParameterSet(pathCalibratedParameters(settings, catchments[1]))
+    timeresolution_seconds = getValue(parameters, "Timeresinsec")
+    tstart = 1 + Int(settings.spinup * 86400 / timeresolution_seconds)
+    # Get time steps and mask
+    tcols = [:Yr, :Mnt, :Day, :Hr, :Min]
+    path_series = joinpath(dirCatchment(catchments[1], settings), "calibrated", "series_$(period).csv")
+    raw_time = CSV.read(path_series, DataFrame; select=tcols)
+    mask_t = raw_time[:,tcols[1]] .> 0
+    deleteat!(raw_time, .!mask_t)
+    timesteps = DateTime.(eachcol(raw_time[tstart:end,:])...)
+    # Allocate
+    dim_src = Dim{:source}(["Observed", "Simulated"])
+    dim_time = Ti(timesteps)
+    dim_cat = Dim{:catchment}(catchments)
+    discharge = DimArray{Float64}(undef, (dim_time, dim_src, dim_cat))
+    # Load output
+    dcols = [:Qobs, :Qsim]
+    Threads.@threads for id in catchments
+        path_series = joinpath(dirCatchment(id, settings), "calibrated", "series_$(period).csv")
+        df = CSV.read(path_series, DataFrame; select=dcols)
+        deleteat!(df, .!mask_t)
+        for (src, dst) in zip(dcols, dim_src.val)
+            discharge[source=At(dst),catchment=At(id)] .= df[tstart:end,src]
+        end
+    end
+    # Cache to jld2
+    path_jld2 = pathCachedDischarge(settings, period)
+    jldsave(path_jld2; discharge)
+    println("Observed and simulated discharge for $(period) period cached to $(path_jld2)")
+    # Return
+    return discharge
+end
+
+function loadDischarge(settings::SettingsCalibration, period)
+    path_jld2 = pathCachedDischarge(settings, period)
+    discharge = (if isfile(path_jld2)
+        load_object(path_jld2)
+    else
+        cacheDischarge(settings, period)
+    end)::DimArray{Float64,3}
+    return discharge
+end
+
+function loadKGE(settings::SettingsCalibration, period)
+    catchments = readCatchmentList(settings.path_catchments_list)
+    dim_cat = Dim{:catchment}(catchments)
+    kge_score = DimArray{Float64}(undef, (dim_cat,))
+    for id in catchments
+        path_r2 = joinpath(dirCatchment(id, settings), "calibrated", "r2_$(period).csv")
+        kge_score[catchment=At(id)] = CSV.read(path_r2, CSV.Tables.matrix, header=false)[2]
+    end
+    return kge_score
 end

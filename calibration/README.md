@@ -81,7 +81,6 @@ To fix the format of MNA4 PTQ-files in `/hdata/fou/flom/data/met_nordic_analysis
 
 ## 6. Possible improvements
 
-- Use StaticArrays for unmutable arrays whose size is known at compile time.
 - Calibration logging of all candidate solutions by appending vectors to a thread-safe data structure
   inside the wrapper, so that DDD does not write any output file.
 - Check that functions are type-stable to avoid performance losses.
@@ -93,6 +92,8 @@ To fix the format of MNA4 PTQ-files in `/hdata/fou/flom/data/met_nordic_analysis
 
 ## 7. Questions
 
+- How to fix `loadstates` function: before it used the global variable `catchment`, but now it needs an input path.
+  This can break interface compatibility with previous versions.
 - NewSnowDensityEB.jl: conversion to Fahrenheit (overwriting) propagates to DensityAge.jl via NewSnowSDEB.jl:
   is it intentional?
 - `tempstart` is not necessary to run the model as it can be replaced by `temperature[:,(i-len+1):i]` when
