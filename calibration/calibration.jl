@@ -1,3 +1,4 @@
+using Infiltrator
 using Configurations
 using TOML
 using CSV
@@ -65,7 +66,7 @@ function setHydrologicParameters!(parameters::ParameterSet, hydrologic::Vector{F
 end
 
 function toCSV(parameters::ParameterSet, path::String)
-   CSV.write(path, zip(parameters.names, parameters.values), delim=';', writeheader=false)
+   CSV.write(path, (name=parameters.names, value=parameters.values), delim=';', header=false)
 end
 
 function pathCalibratedParameters(settings::SettingsCalibration, id::String)
