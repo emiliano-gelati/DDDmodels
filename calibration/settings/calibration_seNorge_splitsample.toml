@@ -1,0 +1,14 @@
+name = "seNorge_2018"
+
+root_output = "/hdata/fou/flom/DDD/calibration/output_seNorge_2018/"
+path_catchments_list = "settings/catchments/catchments_251120.txt"
+path_parameter_ranges = "settings/parameter_ranges/parameter_ranges_251120.toml"
+template_path_ptq = "/hdata/fou/flom/DDD/input/ptq/seNorge_2018/<CATCHMENT>_3h_ptq_SN2018_2209_full.csv"
+template_path_inipar = "/hdata/fou/flom/DDD/input/initial_parameters/3h/Best_par_<CATCHMENT>_3h_DDDv2.csv"
+
+spinup = 365 # model spinup time (days)
+steps_max = 1000 # maximum number of steps used by the optimisation algorithm
+
+[periods]
+calibration = [2012-09-01T00:00, 2019-08-31T23:00]
+validation = [2019-09-01T00:00, 2024-08-31T23:00]

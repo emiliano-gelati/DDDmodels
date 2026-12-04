@@ -28,8 +28,7 @@ end
 
 function create(rt::RegressionTest)
     # Forcing
-    path_ptq = pathsPTQ(rt.id, rt.settings)["calibration"]
-    timesteps, precipitation, temperature, discharge = loadPTQ(path_ptq)
+    timesteps, precipitation, temperature, discharge = loadPTQ(rt.id, "calibration", rt.settings)
     # Parameters
     path_par = pathIniPar(rt.id, rt.settings)
     parameters = ParameterSet(path_par)
@@ -39,9 +38,10 @@ function create(rt::RegressionTest)
         parameters.values, rt.path_benchmark, rt.path_out_r2, 0, 0, 0, rt.settings.spinup, true)
     # Delete r2 file (not needed for testing)
     rm(rt.path_out_r2)
-    # Copy input files to test data folders
+    # Copy parameters to test data folder
     cp(path_par, rt.path_parameters, force=true)
-    cp(path_ptq, rt.path_ptq, force=true)
+    # Write PTQ to test data folder
+    writePTQ(rt.path_ptq, timesteps, precipitation, temperature, discharge)
 end
 
 function run(tests::Vector{RegressionTest})

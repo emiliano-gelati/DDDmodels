@@ -11,5 +11,5 @@ for (n, id) in enumerate(catchments)
     for k in ("Timeresinsec", "GscInt")
         setValue!(parameters, k, getValue(parameters, k) / 3.)
     end
-    toCSV(parameters, joinpath(folder, "rescaled_parameters_1h.csv"))
+    toCSV(parameters, joinpath(folder, "$(id)_rescaled_parameters_1h.csv"))
 end

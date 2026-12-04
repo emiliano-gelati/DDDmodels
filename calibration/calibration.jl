@@ -1,4 +1,3 @@
-using Infiltrator
 using Configurations
 using TOML
 using CSV
@@ -26,7 +25,7 @@ include(joinpath(dirname(@__DIR__), "DDDFunctions", "DDDAllTerrain22012024.jl"))
     template_path_inipar::String
     spinup::Int
     steps_max::Int
-    periods::Dict{String,String}
+    periods::Dict{String,SVector{2,DateTime}}
 end
 
 @kwdef mutable struct ParameterSet
@@ -73,8 +72,8 @@ function pathCalibratedParameters(settings::SettingsCalibration, id::String)
     joinpath(dirCatchment(id, settings), "calibrated", "parameters.csv")
 end
 
-function pathsPTQ(id::String, settings::SettingsCalibration)
-    Dict(k => replace(settings.template_path_ptq, "<CATCHMENT>" => id, "<PERIOD>" => v) for (k, v) in settings.periods)
+function pathPTQ(id::String, settings::SettingsCalibration)
+    replace(settings.template_path_ptq, "<CATCHMENT>" => id)
 end
 
 function pathIniPar(id::String, settings::SettingsCalibration)
@@ -90,9 +89,31 @@ function pathDone(id::String, settings::SettingsCalibration)
 end
 
 function checkInput(id::String, settings::SettingsCalibration)
-    paths = pathsPTQ(id, settings)
-    paths["inipar"] = pathIniPar(id, settings)
-    Dict(vcat(["id" => id],[k => isfile(p) for (k, p) in paths]))
+    (id=id, inipar=isfile(pathIniPar(id, settings)), ptq=isfile(pathPTQ(id, settings)))
+end
+
+function loadPTQ(path::String, first::DateTime, last::DateTime)
+    timesteps, precipitation, temperature, discharge = loadPTQ(path)
+    ok = first .<= timesteps .<= last
+    timesteps[ok], precipitation[:,ok], temperature[:,ok], discharge[ok]
+end
+
+function loadPTQ(id::String, first::DateTime, last::DateTime, settings::SettingsCalibration)
+    path = pathPTQ(id, settings)
+    loadPTQ(path, first, last)
+end
+
+function loadPTQ(id::String, period::String, settings::SettingsCalibration)
+    first, last = settings.periods[period]
+    loadPTQ(id, first, last, settings)
+end
+
+function writePTQ(path::String, timesteps::Vector{DateTime}, precipitation::Matrix{Float64},
+                  temperature::Matrix{Float64}, discharge::Vector{Float64})
+    ymdhm = hcat([f.(timesteps) for f in (year, month, day, hour, minute)]...)
+    data = (ymdhm, permutedims(precipitation), permutedims(temperature), view(discharge, :, :))
+    df = hcat([DataFrame(x, :auto) for x in data]...; makeunique=true)
+    CSV.write(path, df; header=false)
 end
 
 function loadParameterRanges(id::String, settings::SettingsCalibration)::OrderedDict{String,Tuple{Float64,Float64}}
@@ -106,17 +127,17 @@ function loadParameterRanges(id::String, settings::SettingsCalibration)::Ordered
     end
 end
 
-function runDDD(paths_ptq::Dict{String,String}, parameters::ParameterSet, spinup::Int, dir_out::String, txt::String)
+function runDDD(id::String, parameters::ParameterSet, dir_out::String, txt::String, settings::SettingsCalibration)
     print("\tRuns with ", txt)
-    kge_score = Dict(k => NaN for k in eachindex(paths_ptq))
-    Threads.@threads for p in collect(eachindex(paths_ptq))
+    kge_score = Dict(p => NaN for p in keys(settings.periods))
+    Threads.@threads for p in collect(keys(settings.periods))
         path_out_series = joinpath(dir_out, "series_$(p).csv")
         path_out_r2 = joinpath(dir_out, "r2_$(p).csv")
-        timesteps, precipitation, temperature, discharge = loadPTQ(paths_ptq[p])
+        timesteps, precipitation, temperature, discharge = loadPTQ(id, p, settings)
         Random.seed!(0)
         kge_score[p] = ddd(timesteps, precipitation, temperature, discharge, 1,
                            getHydrologicParameters(parameters), parameters.values,
-                           path_out_series, path_out_r2, 0, 0, 0, spinup, true)[3]
+                           path_out_series, path_out_r2, 0, 0, 0, settings.spinup, true)[3]
     end
     println(" -> KGE (period): ", join(["$(round(v, digits=4)) ($k)" for (k, v) in kge_score], ", "))
 end
@@ -184,26 +205,25 @@ function calibrateCatchment(id::String, settings::SettingsCalibration)
     # Root folder for catchment output
     dir_out = mkpath(dirCatchment(id, settings))
     println("output in ", dir_out)
-    # Paths to PTQ input for each period
-    paths_ptq = pathsPTQ(id, settings)
     # Load initial parameters and run DDD
     path_inipar = pathIniPar(id, settings)
     parameters = ParameterSet(path_inipar)
     dir_out_ini = mkpath(joinpath(dir_out, "initial"))
-    runDDD(paths_ptq, parameters, settings.spinup, dir_out_ini, "initial parameters")
+    runDDD(id, parameters, dir_out_ini, "initial parameters", settings)
     # Load parameter ranges
     ranges = collect(values(loadParameterRanges(id, settings)))
     # Calibrate
     dir_out_cal = mkpath(joinpath(dir_out, "calibrated"))
     dir_log_cal = mkpath(joinpath(dir_out_cal, "log"))
     template_path_r2 = joinpath(dir_log_cal, "r2.csv")
-    timesteps, precipitation, temperature, discharge = loadPTQ(paths_ptq["calibration"])
+    timesteps, precipitation, temperature, discharge = loadPTQ(id, "calibration", settings)
     evaluator = makeEvaluator(timesteps, precipitation, temperature, discharge,
                               parameters, settings.spinup, template_path_r2)
     print("\tCalibration started on ", Dates.format(now(), "yyyy-mm-dd HH:MM"))
+    num_threads = max(Threads.nthreads() - 1, 1)
     res = redirect_stdio(stdout=devnull, stderr=devnull) do
         bboptimize(evaluator; SearchRange=ranges, MaxSteps=settings.steps_max,
-                   TraceMode=:silent, SaveTrace=true, NThreads=max(Threads.nthreads() - 1, 1))
+                   TraceMode=:silent, SaveTrace=true, NThreads=num_threads)
     end
     print(" and ended after ", canonicalize(Second(Int(round(res.elapsed_time)))))
     println(" -> KGE: ", round(1 - best_fitness(res), digits=4))
@@ -213,7 +233,7 @@ function calibrateCatchment(id::String, settings::SettingsCalibration)
     # Parameter plots
     plotParameters(id, 50, dir_out, settings)
     # Run DDD with calibrated parameters
-    runDDD(paths_ptq, parameters, settings.spinup, dir_out_cal, "calibrated parameters")
+    runDDD(id, parameters, dir_out_cal, "calibrated parameters", settings)
     # Create empty file ("done") to be used in case of restart to skip this catchment
     touch(pathDone(id, settings))
 end
@@ -230,7 +250,7 @@ function calibrateMultipleCatchments(path_toml::String)
     end
     # Check that input files are valid
     ok_input = DataFrame(checkInput.(catchments, Ref(settings)))
-    is_bad = (!all).(eachrow(ok_input[:,setdiff(names(ok_input), ["id"])]))
+    is_bad = (!all).(eachrow(ok_input[:,names(ok_input)[2:end]]))
     if any(is_bad)
         error(println("Some input files do not exist or are not valid:\n", ok_input[is_bad,:]))
     end
@@ -245,8 +265,7 @@ function inputSingleCatchmentRun(path_toml::String, id::String, period::String)
     # Load settings from TOML file
     settings = from_toml(SettingsCalibration, path_toml)
     # PTQ input
-    path_ptq = pathsPTQ(id, settings)[period]
-    timesteps, precipitation, temperature, discharge = loadPTQ(path_ptq)
+    timesteps, precipitation, temperature, discharge = loadPTQ(id, period, settings)
     # Load initial parameters
     path_inipar = pathIniPar(id, settings)
     parameters = ParameterSet(path_inipar)

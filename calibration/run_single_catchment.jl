@@ -1,8 +1,9 @@
-# To run this script:
-# julia --project=.. run_single_catchment.jl settings/calibration_251120.toml 2.11 calibration
 using BenchmarkTools
 using Random
 include("calibration.jl")
+
+# To run this script:
+# julia --project=.. run_single_catchment.jl settings/calibration_251120.toml 2.11 calibration
 
 # Shell arguments
 @assert length(ARGS) == 3
