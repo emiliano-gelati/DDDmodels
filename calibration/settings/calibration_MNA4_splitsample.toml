@@ -1,6 +1,6 @@
 name = "MNAv4"
 
-root_output = "/hdata/fou/flom/DDD/calibration/output_MNA4/"
+root_output = "/hdata/fou/flom/DDD/calibration/output/MNAv4_splitsample/"
 path_catchments_list = "settings/catchments/catchments_251120.txt"
 path_parameter_ranges = "settings/parameter_ranges/parameter_ranges_251120.toml"
 template_path_ptq = "/hdata/fou/flom/DDD/input/ptq/MNAv4/<CATCHMENT>.0.ptq"
