@@ -1,10 +1,10 @@
 name = "MNAv4"
 
-root_output = "/hdata/fou/flom/DDD/calibration/output/MNAv4_splitsample/"
+root_output = "/hdata/fou/flom/ddd/calibration/output/MNAv4_splitsample/"
 path_catchments_list = "settings/catchments/catchments_251120.txt"
 path_parameter_ranges = "settings/parameter_ranges/parameter_ranges_261204.toml"
-template_path_ptq = "/hdata/fou/flom/DDD/input/ptq/MNAv4/<CATCHMENT>.0.ptq"
-template_path_inipar = "/hdata/fou/flom/DDD/input/initial_parameters/1h/<CATCHMENT>_rescaled_parameters_1h.csv"
+template_path_ptq = "/hdata/fou/flom/ddd/input/ptq/MNAv4/<CATCHMENT>.0.ptq"
+template_path_inipar = "/hdata/fou/flom/ddd/input/initial_parameters/1h/<CATCHMENT>_rescaled_parameters_1h.csv"
 
 spinup = 365 # model spinup time (days)
 steps_max = 1000 # maximum number of steps used by the optimisation algorithm
